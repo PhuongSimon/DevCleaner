@@ -2,6 +2,20 @@
 
 DevCleaner là dự án tiện ích dọn dẹp dữ liệu phát triển trên macOS, hướng tới máy chạy macOS 13.1 với RAM 8 GB và SSD 256 GB.
 
-Ứng dụng dự kiến dùng SwiftUI, AppKit và Foundation, hỗ trợ macOS từ 13.0 và build trên GitHub Actions. Quy trình dọn dự kiến bắt đầu bằng quét chỉ đọc, sau đó hiển thị bản xem trước để người dùng xác nhận từng mục. App sẽ kiểm tra lại đường dẫn và symlink ngay trước thao tác và dùng Trash khi phù hợp.
+Ứng dụng dùng SwiftUI, AppKit và Foundation với deployment target macOS 13.0. Old Projects, Package Inventory và System Overview cung cấp thông tin chỉ đọc. Review & Clean hỗ trợ xem trước và chạy thử. Nút Clean đang khóa theo [kết quả rà soát an toàn](docs/REVIEW.md).
 
-Dự án đang ở giai đoạn thiết lập tài liệu. Xem [AGENTS.md](AGENTS.md) để biết quy tắc làm việc và [CHECKPOINT.md](CHECKPOINT.md) để theo dõi trạng thái.
+## Build DMG trên GitHub Actions
+
+1. Khi workflow có trên nhánh mặc định, vào **Actions → Build DevCleaner DMG → Run workflow**, chọn nhánh cần build và chạy.
+2. Khi job thành công, mở trang của lượt chạy và tải **DevCleaner-macos-x86_64** trong mục **Artifacts**. Artifact được giữ 5 ngày.
+3. Giải nén artifact và xác minh checksum trong thư mục vừa giải nén trước khi mở DMG.
+
+```sh
+shasum -a 256 -c DevCleaner-macos-x86_64.dmg.sha256
+```
+
+Workflow chạy thủ công trên runner Intel `macos-15-intel`. Job chạy `swift test`, biên dịch Release, kiểm tra slice x86_64 và `minos` 13.0, rồi tạo và ký `DevCleaner.app`. Các test filesystem tạo fixture trong checkout và dùng dịch vụ Trash giả. Bước đóng gói kiểm tra DMG và ghi checksum SHA-256. [Workflow](.github/workflows/build.yml) · [Script build](scripts/build.sh) · [Script đóng gói](scripts/package-dmg.sh)
+
+Chữ ký ad-hoc dùng để kiểm tra tính toàn vẹn của bundle. Bản DMG chưa qua notarization của Apple.
+
+Xem [AGENTS.md](AGENTS.md) để biết quy tắc làm việc và [CHECKPOINT.md](CHECKPOINT.md) để theo dõi trạng thái.
