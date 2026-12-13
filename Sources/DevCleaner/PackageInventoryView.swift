@@ -10,14 +10,13 @@ struct PackageInventoryView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Package Inventory").font(.largeTitle)
+            Text("Gói phần mềm").font(.largeTitle.bold())
             HStack {
-                Button("Quét inventory") {
-                    reports = []
-                    status = nil
-                    scanID = UUID()
+                if !reports.isEmpty || scanID != nil || status != nil {
+                    Button("Quét lại", action: startScan)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(scanID != nil)
                 }
-                .disabled(scanID != nil)
                 Button("Chọn thư mục venv…", action: selectVenvRoots)
                     .disabled(scanID != nil)
                 if scanID != nil {
@@ -49,6 +48,11 @@ struct PackageInventoryView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             if let status { Text(status).foregroundStyle(.secondary) }
+            if reports.isEmpty && scanID == nil && status == nil {
+                ScanWelcome(symbol: "shippingbox.fill", title: "Kiểm kê môi trường phát triển",
+                            detail: "Xem các gói, runtime và SDK được phát hiện trên máy. Thao tác này không gỡ cài đặt.",
+                            actionTitle: "Bắt đầu quét", action: startScan)
+            }
             if !reports.isEmpty {
                 List(reports) { report in
                     Section {
@@ -72,6 +76,12 @@ struct PackageInventoryView: View {
         .task(id: scanID) { [scanID, venvRoots] in
             if let scanID { await scan(id: scanID, roots: venvRoots) }
         }
+    }
+
+    private func startScan() {
+        reports = []
+        status = nil
+        scanID = UUID()
     }
 
     private func selectVenvRoots() {

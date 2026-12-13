@@ -33,7 +33,7 @@ struct SystemOverviewView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Text("System Overview").font(.largeTitle)
+                    Text("Hệ thống").font(.largeTitle.bold())
                     Spacer()
                     Text(active ? "Cập nhật mỗi 3 giây" : "Tạm dừng").foregroundStyle(.secondary)
                 }

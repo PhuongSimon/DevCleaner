@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 public enum ReviewBlock: String, Error, Sendable {
-    case unselectedRoot, unsafePath, unsupported, protectedContent, link, volume
+    case unselectedRoot, unsafePath, unsupported, protectedContent, unrecognizedFormat, link, volume
     case changed, missing, permission, incomplete, overlap, cancelled, locked, trashFailed
 }
 
@@ -82,7 +82,7 @@ enum OutputRule: Equatable, Sendable {
 }
 
 enum SafetyPolicy {
-    static let version = 1
+    static let version = 2
     private static let forbidden: Set<String> = [
         "library", "system", "applications", "volumes", "private", "usr", "bin", "sbin", "etc", "var", "opt",
         "node_modules", "site-packages", "dist-packages", "venv", "cellar", "caskroom", "homebrew",

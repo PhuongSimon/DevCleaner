@@ -3,18 +3,30 @@ import Foundation
 
 final class InventoryFiles {
     var issues: Set<InventoryReport.Issue> = []
-    private var remainingEntries = 12_000
-    private var remainingSizeEntries = 20_000
+    final class Budget {
+        var entries = 12_000
+        var sizeEntries = 20_000
+    }
+    private let budget: Budget
     private let root: URL?
     private let rootFD: Int32
     private let rootDevice: dev_t?
+    private let localOnly: Bool
 
-    init(scope: URL? = nil) {
+    init(scope: URL? = nil, budget: Budget = Budget(), localOnly: Bool = false) {
+        self.budget = budget
+        self.localOnly = localOnly
         root = scope
         rootFD = scope.map { open($0.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC) } ?? -1
         var info = stat()
         if rootFD >= 0, fstat(rootFD, &info) == 0 {
-            rootDevice = info.st_dev
+            var volume = statfs()
+            if localOnly && (fstatfs(rootFD, &volume) != 0 || volume.f_flags & UInt32(MNT_LOCAL) == 0) {
+                rootDevice = nil
+                issues.insert(.incomplete)
+            } else {
+                rootDevice = info.st_dev
+            }
         } else {
             rootDevice = nil
             if scope != nil { recordError(errno) }
@@ -47,6 +59,17 @@ final class InventoryFiles {
     }
 
     private func scopedOpen(_ parent: Int32, _ name: String, flags: Int32, device: dev_t, report: Bool) -> Int32? {
+        if localOnly {
+            var entry = stat()
+            guard fstatat(parent, name, &entry, AT_SYMLINK_NOFOLLOW) == 0 else {
+                if report { recordError(errno) }
+                return nil
+            }
+            guard entry.st_dev == device, entry.kind != S_IFLNK, entry.st_flags & UInt32(SF_DATALESS) == 0 else {
+                if report { issues.insert(.incomplete) }
+                return nil
+            }
+        }
         let fd = openat(parent, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | flags)
         guard fd >= 0 else {
             if report {
@@ -62,7 +85,8 @@ final class InventoryFiles {
             return nil
         }
         var info = stat()
-        guard fstat(fd, &info) == 0, info.st_dev == device else {
+        guard fstat(fd, &info) == 0, info.st_dev == device,
+              !localOnly || info.st_flags & UInt32(SF_DATALESS) == 0 else {
             if report { issues.insert(.incomplete) }
             close(fd)
             return nil
@@ -74,11 +98,11 @@ final class InventoryFiles {
         if root == nil, info(url, follow: true)?.kind != S_IFDIR { return [] }
         var result: [URL] = []
         try enumerate(url, follow: true) { name in
-            guard remainingEntries > 0, result.count < 2_048 else {
+            guard budget.entries > 0, result.count < 2_048 else {
                 issues.insert(.incomplete)
                 return false
             }
-            remainingEntries -= 1
+            budget.entries -= 1
             result.append(url.appendingPathComponent(name, isDirectory: false))
             return true
         }
@@ -142,8 +166,9 @@ final class InventoryFiles {
         return nil
     }
 
-    func size(_ root: URL) throws -> Int64? {
-        guard remainingSizeEntries > 0, let rootInfo = info(root, report: false), rootInfo.kind == S_IFDIR else {
+    func size(_ root: URL, allocated: Bool = false) throws -> Int64? {
+        guard budget.sizeEntries > 0, let rootInfo = info(root, follow: allocated, report: allocated),
+              rootInfo.kind == S_IFDIR else {
             return nil
         }
         var itemBudget = 3_000
@@ -151,23 +176,27 @@ final class InventoryFiles {
         var files: Set<ino_t> = []
         func measure(_ url: URL, depth: Int) throws -> Bool {
             guard depth <= 24 else { return false }
-            return try enumerate(url, follow: false, report: false) { name in
-                guard itemBudget > 0, remainingSizeEntries > 0 else { return false }
+            return try enumerate(url, follow: false, report: allocated) { name in
+                guard itemBudget > 0, budget.sizeEntries > 0 else { return false }
                 itemBudget -= 1
-                remainingSizeEntries -= 1
+                budget.sizeEntries -= 1
                 let child = url.appendingPathComponent(name, isDirectory: false)
-                guard let value = info(child, report: false), value.st_dev == rootInfo.st_dev else { return false }
+                guard let value = info(child, report: allocated), value.st_dev == rootInfo.st_dev else { return false }
+                if localOnly && value.st_flags & UInt32(SF_DATALESS) != 0 { return false }
                 switch value.kind {
                 case S_IFDIR:
                     return try measure(child, depth: depth + 1)
                 case S_IFREG:
                     guard files.insert(value.st_ino).inserted else { return true }
-                    let (sum, overflow) = bytes.addingReportingOverflow(value.st_size)
-                    guard !overflow else { return false }
+                    let (blocks, blockOverflow) = value.st_blocks.multipliedReportingOverflow(by: 512)
+                    guard !allocated || (!blockOverflow && blocks >= 0) else { return false }
+                    let contribution = allocated ? blocks : value.st_size
+                    let (sum, overflow) = bytes.addingReportingOverflow(contribution)
+                    guard !overflow, contribution >= 0 else { return false }
                     bytes = sum
                     return true
                 case S_IFLNK:
-                    return true
+                    return !allocated
                 default:
                     return false
                 }
@@ -238,11 +267,23 @@ enum DockerEndpoint: String {
 }
 
 enum LocalDockerQuery {
-    static func available(socket: URL, files: InventoryFiles) -> Bool {
-        guard files.info(socket)?.kind == S_IFSOCK else { return false }
-        if access(socket.path, W_OK) == 0 { return true }
-        files.issues.insert(.permission)
-        return false
+    struct SocketIdentity: Equatable {
+        let device: dev_t
+        let inode: ino_t
+    }
+
+    static func identity(socket: URL, files: InventoryFiles,
+                         isSocket: (stat) -> Bool = { $0.kind == S_IFSOCK }) -> SocketIdentity? {
+        guard let entry = files.info(socket, follow: true) else { return nil }
+        guard isSocket(entry), entry.st_nlink == 1 else {
+            files.issues.insert(.incomplete)
+            return nil
+        }
+        guard entry.st_uid == geteuid() else {
+            files.issues.insert(.permission)
+            return nil
+        }
+        return SocketIdentity(device: entry.st_dev, inode: entry.st_ino)
     }
 
     static func get(_ endpoint: DockerEndpoint, socket: URL) throws -> Data {

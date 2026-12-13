@@ -1,60 +1,60 @@
 # Checkpoint
+## P1 · Danh tính đích Trash
 
-- **Thời điểm** — 2026-12-12 20:11 (UTC+07:00)
-- **Task** — Old Projects scanner và UI chỉ đọc.
-- **Trạng thái** — Hoàn tất mã nguồn Old Projects và kiểm chứng fixture trong workspace.
-- **Quyết định** — Nhận diện qua manifest và thêm dấu hiệu đầu ra cho các tên mơ hồ. Mở từng thành phần đường dẫn với `O_NOFOLLOW`. Hiển thị dung lượng tệp ước tính và mtime của thư mục.
-- **Kiểm thử** — 6 fixture kiểm tra qua Swift 5.8.1, typecheck macOS 13.0 đạt. Build, XCTest và smoke test `NOT RUN`.
+- Đã gỡ adapter Trash theo URL. API dọn vẫn khóa. Ba tình huống thay đối tượng hoặc cây con sau xác minh đã tái hiện bằng fixture. Xem docs/REVIEW.md.
 
-## Package Inventory
+## P1 · Nhận diện đầu ra build và khả năng phục hồi
 
-- **Thời điểm** — 2026-12-12 20:23 (UTC+07:00)
-- **Task** — Package Inventory chỉ đọc.
-- **Trạng thái** — Hoàn tất tab Package Inventory và kiểm chứng fixture, gồm lưu ý về rebuild, registry, lockfile và bản sao.
-- **Quyết định** — Đọc metadata ở vị trí phổ biến, biến môi trường và venv được chọn. Docker Desktop đang chạy mới truy vấn socket cục bộ bằng curl tuyệt đối. Chỉ cung cấp hướng dẫn rà soát.
-- **Kiểm thử** — 5 fixture kiểm tra qua Swift 5.8.1, typecheck macOS 13.0 đạt. Build, XCTest, smoke test và kết nối Docker `NOT RUN`.
+- **Thời điểm và trạng thái** — 2026-12-13 12:18 UTC+07. Preview và chạy thử chặn tệp sai định dạng. Khả năng phục hồi vẫn chưa được xác minh. Clean khóa.
+- **Tệp đã sửa** — Sources/OldProjects/{SafetyPolicy,ReviewSnapshot}.swift, Sources/DevCleaner/ReviewView.swift, Tests/OldProjectsTests/SafetyPolicyTests.swift, docs/{REVIEW,SAFETY}.md, CHECKPOINT.md.
+- **Quyết định** — Đọc tối đa 10 byte trên descriptor đã mở. Kiểm tra .class, .pcm, .swiftmodule và marker rỗng. Giao diện ghi chưa xác minh khả năng tạo lại.
+- **Kiểm thử** — PASS 26/26 ca Old Projects với assertion Swift tạm. Typecheck macOS 13.0 Intel và ARM, parse test, git diff --check đạt. CI, XCTest và thử build phục hồi NOT RUN.
+- **Còn lại và lệnh tiếp theo** — Hai P1 dọn thật vẫn chặn mở Clean. Docker còn giới hạn socket. CI chạy swift test.
+- **Prompt resume** — Làm một task Dashboard chỉ đọc theo sidebar hiện có. Dùng số liệu đã xác minh, giữ Clean khóa.
+- **Quota và model** — Người dùng báo 77% đầu lượt. Từng khung, quota hiện tại và reasoning UNKNOWN. Model GPT-6.2 Sol.
 
-## SafetyPolicy, CleanupExecutor và Review
+## Dashboard · Tổng quan
 
-- **Thời điểm** — 2026-12-12 20:39 (UTC+07:00)
-- **Task** — P09, kiểm tra an toàn và xác nhận trước khi dọn.
-- **Trạng thái** — Hoàn tất P09 ở chế độ dry-run. Review mở từ Old Projects, mặc định bỏ chọn, xác nhận từng dự án. Audit cục bộ chỉ ghi UUID và mã kết quả.
-- **Tệp đã sửa** — `Sources/OldProjects/{OldProjectsScanner,SafetyPolicy,ReviewSnapshot,CleanupExecutor}.swift`, `Sources/DevCleaner/{DevCleanerApp,ReviewView}.swift`, `Tests/OldProjectsTests/SafetyPolicyTests.swift`, `CHECKPOINT.md`.
-- **Quyết định** — Chỉ xét ModuleCache SwiftPM và cây .class Maven hoặc Gradle ở gốc dự án được chọn trực tiếp dưới home. Clean bị khóa ở UI và executor. Đã rà toàn bộ diff executor, còn race giữa kiểm tra và Trash theo URL.
-- **Kiểm thử** — 11 ca policy/executor và 6 ca scanner đạt qua Swift 5.8.1 với assertion tạm trong workspace do CLT thiếu XCTest. Chỉ dùng Trash giả. Kiểm tra kiểu cho macOS 13.0 và `git diff --check` đạt.
-- **Việc còn lại** — CI, XCTest qua SwiftPM, build và smoke test UI `NOT RUN`. Cần kiểm chứng danh tính đích trước khi bật Clean.
+- **Thời điểm và trạng thái** — 2026-12-13 12:29 UTC+07. Đã thêm Dashboard làm trang mở đầu trong sidebar.
+- **Tệp đã sửa** — Sources/DevCleaner/{DashboardView,DevCleanerApp}.swift và CHECKPOINT.md.
+- **Quyết định** — Dùng SystemMetrics cho dung lượng volume chứa thư mục người dùng. Lấy mẫu khi mở trang hoặc bấm làm mới. Nút mở màn hình Dự án và Gói phần mềm để người dùng chọn phạm vi và khởi động quét.
+- **Kiểm thử** — PASS typecheck app macOS 13.0 Intel và ARM trên nguồn ghép tạm, git diff --check. CI, XCTest và kiểm tra UI trực tiếp NOT RUN.
+- **Còn lại, lệnh và prompt resume** — Làm Developer Cache chỉ đọc theo P04 trong DOCX. Đọc docs/SAFETY.md, kiểm tra allowlist trên fixture, chạy swift test trên CI. Clean khóa. Settings và smoke test DMG còn thiếu.
+- **Quota** — Người dùng báo 73% đầu lượt. Từng khung và quota hiện tại UNKNOWN.
 
-## System Overview
+## P04 · Developer Cache
 
-- **Thời điểm** — 2026-12-12 20:54 (UTC+07:00)
-- **Task và trạng thái** — Đã thêm tab System Overview, lấy mẫu tuần tự mỗi 3 giây khi tab và cửa sổ đang hoạt động.
-- **Quyết định** — Đọc dung lượng volume chứa home, RAM từ Mach, swap qua sysctl, CPU qua getloadavg. Dữ liệu thiếu hoặc không hợp lệ dùng N/A.
-- **Giới hạn** — Áp lực RAM theo sự kiện macOS gần nhất trong phiên active. Danh sách NSWorkspace chỉ mở theo yêu cầu, 40 ứng dụng mỗi đợt. Mục đăng nhập toàn hệ thống N/A.
-- **Kiểm thử** — Kiểm tra kiểu metric và UI cho macOS 13.0 đạt. 4/4 fixture đạt qua Swift với assertion tạm do CLT thiếu XCTest. `git diff --check` đạt.
-- **Việc còn lại** — CI, XCTest qua SwiftPM, smoke test macOS 13.1, kiểm tra dừng khi đóng cửa sổ và đo CPU, RAM, kích thước app/DMG `NOT RUN`. Chỉ tiêu là mục tiêu chưa đo.
+- **Thời điểm và trạng thái** — 2026-12-13 12:33 UTC+07. Đã thêm quét từng vị trí và màn hình kết quả, có tiến độ và hủy.
+- **Tệp đã sửa** — Sources/PackageInventory/{DeveloperCacheScanner,InventoryIO}.swift, Sources/DevCleaner/{DeveloperCacheView,DevCleanerApp}.swift, Tests/PackageInventoryTests/DeveloperCacheTests.swift, CHECKPOINT.md.
+- **Quyết định** — Dùng đường dẫn mặc định đã biết. Giới hạn volume, symlink, độ sâu và số mục. Kết quả từ block được cấp phát, khử hardlink trong từng cây. Maven, Gradle và log VS Code chỉ xem xét. Yarn và pnpm chưa hỗ trợ.
+- **Kiểm thử** — PASS 4/4 fixture với assertion Swift tạm, typecheck macOS 13.0 Intel và ARM trên nguồn ghép tạm, parse test, git diff --check. CI, XCTest, volume lồng và smoke UI NOT RUN.
+- **Còn lại, lệnh và prompt resume** — Làm Settings native phản ánh phiên bản, phạm vi quét và trạng thái Clean. Chạy swift test trên CI. Smoke test DMG và P1 dọn thật vẫn mở.
+- **Quota** — Người dùng báo 71% đầu lượt. Từng khung và quota hiện tại UNKNOWN.
 
-## Review safety và macOS 13.0
+## Cài đặt macOS
 
-- **Thời điểm và trạng thái** — 2026-12-12 21:12 (UTC+07:00). Hoàn tất review và sửa P1 nhỏ trong fixture, venv. NO-GO cho phát hành và Clean thật.
-- **Tệp đã sửa** — `docs/REVIEW.md`, `Package.swift`, `Tests/FixtureSupport/WorkspaceFixture.swift`, `Tests/OldProjectsTests/`, `Tests/PackageInventoryTests/PackageInventoryTests.swift`, `CHECKPOINT.md`.
-- **Quyết định** — Tạo thư mục test riêng trực tiếp trong repo, kiểm tra danh tính trước teardown, ràng buộc nguồn Trash giả. Tách race của Trash thật thành việc riêng.
-- **Kiểm thử** — Typecheck macOS 13.0 x86_64 và arm64 đạt, UI kiểm tra bằng nguồn ghép tạm. 11 ca chọn lọc đạt qua Swift 5.8.1 dùng assertion tạm. `git diff --check` đạt.
-- **Còn lại** — Ba P1 mở gồm race khi chuyển Trash, bằng chứng tái tạo, symlink và volume của inventory. CI, XCTest đầy đủ và smoke test `NOT RUN`.
+- **Thời điểm và trạng thái** — 2026-12-13 12:34 UTC+07. Thêm cửa sổ Settings native. Hiển thị phạm vi quét, trạng thái Clean, phiên bản và bản dựng.
+- **Tệp đã sửa** — Sources/DevCleaner/{CleanerSettingsView,DevCleanerApp}.swift, README.md, CHECKPOINT.md.
+- **Quyết định** — Lưu chế độ sáng, tối hoặc theo hệ thống bằng AppStorage và áp dụng cho cả hai cửa sổ. Đọc phiên bản từ bundle. Clean khóa.
+- **Kiểm thử** — PASS typecheck macOS 13.0 Intel và ARM trên nguồn ghép tạm với cảnh báo thành lỗi. git diff --check đạt. CI và smoke UI NOT RUN.
+- **Còn lại, lệnh và prompt resume** — Chốt kiểm tra pipeline Intel và chuẩn bị DMG chỉ đọc. Xác minh trạng thái workflow và nhánh trước khi chạy CI. Lệnh job là bash scripts/build.sh và bash scripts/package-dmg.sh. Các điều kiện cho Clean thật vẫn mở.
+- **Quota** — Người dùng báo 67% đầu lượt. Từng khung và quota hiện tại UNKNOWN.
 
-## Hồi quy P0/P1
+## GitHub Actions Intel · Kiểm tra DMG
 
-- **Thời điểm** — 2026-12-12 21:22 (UTC+07:00).
-- **Trạng thái và quyết định** — Hoàn tất nhóm Homebrew trong P1 inventory. Neo đường đọc theo prefix và kiểm tra thiết bị từng thành phần. Clean khóa.
-- **Tệp đã sửa** — `Sources/PackageInventory/{InventoryIO,PackageInventoryScanner}.swift`, `Tests/{OldProjectsTests,PackageInventoryTests}/`, `.github/workflows/old-projects.yml`, `docs/REVIEW.md`, `CHECKPOINT.md`.
-- **Kiểm thử** — PASS hai smoke Swift trên fixture, typecheck inventory macOS 13.0 x86_64/arm64 và cú pháp test. XCTest full, minos, volume lồng, CI và smoke UI `NOT RUN`.
-- **Còn lại và lệnh tiếp theo** — P1 inventory ngoài Homebrew và các P1 dọn thật vẫn mở. CI chạy `swift build --product DevCleaner`, kiểm tra minos và chạy `swift test`.
-- **Prompt resume** — Đọc `AGENTS.md`, checkpoint, `docs/REVIEW.md` và kiểm tra CI khi được giao. **Quota** — Khung 5 giờ 37%, context 26% riêng, tuần và trực tiếp `UNKNOWN`.
+- **Thời điểm và trạng thái** — 2026-12-13 12:37 UTC+07. Đã rà workflow Intel và thêm bước xác minh bundle bên trong DMG. HEAD và origin/main lưu cục bộ cùng ở 3f9038b, các thay đổi chưa commit.
+- **Tệp đã sửa** — scripts/{build,package-dmg}.sh, README.md, CHECKPOINT.md.
+- **Quyết định** — Ghi commit, OS và Swift vào log. Mở DMG chỉ đọc trong runner, kiểm tra chữ ký, executable, Info.plist và liên kết Applications trước khi ghi checksum.
+- **Kiểm thử** — PASS YAML, bash -n cho hai script và git diff --check. Hai fixture dùng hdiutil/codesign giả đạt, gồm DMG hợp lệ và executable bị đổi. CI, ký, gắn DMG thật và smoke test Ventura NOT RUN.
+- **Còn lại và lệnh tiếp theo** — Kiểm tra diff, commit tệp dự án lên nhánh build khi được giao và chạy workflow Build DevCleaner DMG. Lệnh job là bash scripts/build.sh và bash scripts/package-dmg.sh.
+- **Prompt resume** — Xác định quyền và nhánh GitHub để chạy CI trên đúng commit hiện tại. Theo dõi XCTest, kiến trúc, minos 13.0 và DMG. Clean khóa.
+- **Quota** — Người dùng báo 64% đầu lượt. Từng khung và quota hiện tại UNKNOWN.
 
-- **Checklist 21:25** — Fixture dùng dữ liệu trong repo và dịch vụ giả. Không khớp mẫu credentials trong 26 tệp Git thấy. Clean khóa.
+## GitHub Actions Intel · Nhánh kiểm thử
 
-## Cloud build Intel
-
-- **Thời điểm và trạng thái** — 2026-12-12 21:31 (UTC+07:00). Hoàn tất pipeline Intel thủ công. Tệp đã sửa gồm `scripts/{build,package-dmg}.sh`, `.github/workflows/build.yml`, `README.md` và checkpoint. Đã thay workflow tự chạy cũ.
-- **Quyết định** — Chọn `macos-15-intel`, artifact 5 ngày, app 0.1.0 ký ad-hoc. DMG kèm SHA-256.
-- **Kiểm thử** — PASS cú pháp Bash, YAML, Info.plist và mẫu kiểm tra minos. CI, XCTest, Release, ký và DMG `NOT RUN`. Job chưa được trigger.
-- **Còn lại và resume** — Khi được giao, đọc hướng dẫn và chạy thủ công workflow. Kiểm tra XCTest, Release, minos và DMG. Lệnh job là `bash scripts/build.sh` và `bash scripts/package-dmg.sh`. Khung 5 giờ 28%, tuần và context `UNKNOWN`.
+- **Thời điểm và trạng thái** — 2026-12-13 12:41 UTC+07. Đã tạo nhánh ci/ventura-preview để đưa đúng mã hiện tại lên CI.
+- **Tệp đã sửa** — .github/workflows/build.yml, README.md, CHECKPOINT.md. Commit thử nghiệm gom mã và fixture đã rà từ các checkpoint trước, giữ DOCX ở máy.
+- **Quyết định** — Tự chạy workflow khi push đúng nhánh thử nghiệm, vẫn hỗ trợ bấm chạy thủ công. Clean khóa.
+- **Kiểm thử** — PASS YAML, cú pháp Bash và git diff --check trước khi push. XCTest, CI, DMG và smoke test Ventura chờ kết quả.
+- **Còn lại, lệnh và prompt resume** — Theo dõi workflow trên đúng SHA từ nhánh ci/ventura-preview, tải DMG nếu CI đạt và đối chiếu SHA-256. Lệnh job là bash scripts/build.sh và bash scripts/package-dmg.sh.
+- **Quota** — Người dùng báo 53% đầu lượt. Từng khung và quota hiện tại UNKNOWN.

@@ -14,6 +14,9 @@ if [[ -L dist || -e dist/staging || -L dist/staging ]]; then
 fi
 
 export MACOSX_DEPLOYMENT_TARGET=13.0
+git rev-parse HEAD
+sw_vers
+swift --version
 swift test
 swift build --configuration release --product DevCleaner --arch x86_64
 bin_dir="$(swift build --configuration release --arch x86_64 --show-bin-path)"

@@ -8,23 +8,25 @@ Ngày 12-12-2026 · DevCleaner · HEAD `6cf5377` và các tệp đang phát tri�
 
 ## P0
 
-Chưa thấy đường thực thi từ giao diện hiện tại tới xóa tùy ý hoặc chạy shell từ dữ liệu nhập. `DevCleaner/ReviewView.swift:63,127` và `OldProjects/CleanupExecutor.swift:86–92` cùng khóa Clean. Xác nhận công khai chỉ cấp dry-run, bộ xử lý còn kiểm tra mục đích tại dòng 102–105. Trong app chỉ có một lệnh chuyển Trash, không có đường xóa vĩnh viễn hoặc dọn Trash. Kết luận này giới hạn ở cấu hình hiện tại.
+Màn hình xem trước chỉ gọi `ReviewDryRun.run`. `CleanupExecutor.run` trả trạng thái khóa cho mọi mục đã chọn, kể cả khi có xác nhận nội bộ dành cho Trash. Lời gọi API chuyển Trash đã được gỡ khỏi app.
 
 ## P1 còn mở
 
 ### 1. Đích Trash có thể bị thay ngay sau khi xác minh
 
-`OldProjects/ReviewSnapshot.swift:58–99`, `OldProjects/SafetyPolicy.swift:151–156`, `OldProjects/CleanupExecutor.swift:139–157,91`. Scanner mở từng thành phần với cờ chống symlink, đối chiếu thiết bị, inode, loại, quyền và cây. Các descriptor đóng khi hàm chụp snapshot trả về. Executor sau đó chỉ giao URL cho thao tác di chuyển. Một tiến trình khác có thể đổi mục hoặc thư mục cha trong khoảng này. Rủi ro tiềm ẩn mất dữ liệu khi bật Clean.
+**Đã chặn trong mã app. Vẫn là điều kiện chặn để bật Clean.** `ReviewSnapshot.capture` kiểm tra các thành phần đường dẫn qua descriptor và đối chiếu metadata của cây. Sau khi nó trả về, cùng một đường dẫn có thể trỏ đến thư mục khác. Cây con cũng có thể thay đổi trong khi inode của thư mục đích giữ nguyên. Cả hai trường hợp đều đã được tái hiện bằng fixture ngay khi callback giả nhận URL.
 
-- Tái hiện bằng cách đặt điểm đồng bộ ngay đầu callback Trash giả, đổi tên thư mục đã kiểm tra và tạo thư mục giả thứ hai cùng tên. Chỉ đối chiếu inode, dừng trước khi di chuyển. Test tại `Tests/OldProjectsTests/SafetyPolicyTests.swift:256` thay mục kế tiếp, chưa bao phủ thời điểm này của chính mục đang xử lý.
-- **Task riêng** — Chứng minh thao tác cuối gắn với đúng đối tượng, cả khi thay cha, thay leaf hoặc đổi cây con. Kiểm thử từng điểm cắt. Giữ khóa nếu API đích chỉ nhận đường dẫn và vẫn còn cửa sổ thay thế.
+- Bỏ adapter gọi `FileManager.trashItem`. API này và `NSWorkspace.recycle` nhận URL, tài liệu không cam kết đối chiếu cây đã duyệt tại thời điểm di chuyển. [FileManager](https://developer.apple.com/documentation/foundation/filemanager/trashitem%28at%3Aresultingitemurl%3A%29), [NSWorkspace](https://developer.apple.com/documentation/appkit/nsworkspace/recycle%28_%3Acompletionhandler%3A%29)
+- File reference URL có thể theo đối tượng khi đổi đường dẫn. Điều đó chưa bảo đảm đối tượng vẫn thuộc thư mục cha được phép hoặc cây con vẫn khớp preview. Descriptor của thư mục cha cũng chưa ràng buộc danh tính của mục theo tên ở thời điểm đổi tên. [File reference URL](https://developer.apple.com/documentation/foundation/nsurl/filereferenceurl%28%29?language=objc)
+- `SafetyPolicyTests` bao phủ thay thư mục đích, thay thư mục dự án và thêm tệp được bảo vệ trong thư mục con sau lần xác minh cuối. Ca riêng xác nhận API công khai giữ nguyên thư mục và cho chạy thử trên preview chưa dùng. Tổng cộng 17 ca đạt qua Swift với assertion tạm. Typecheck macOS 13.0 trên Intel và ARM đạt. XCTest, CI và Trash thật `NOT RUN`.
 
 ### 2. Quy tắc nhận diện thiếu bằng chứng để cho dọn thật
 
-`OldProjects/SafetyPolicy.swift:45–80,85–97`, `OldProjects/ReviewSnapshot.swift:128–148`. Kiểm tra bố cục, đuôi tệp và metadata có thể chấp nhận nội dung do người dùng tự lưu. Tên tệp nằm trong allowlist chưa chứng minh được nguồn tạo hoặc bản sao. Việc đối chiếu snapshot chỉ chứng minh metadata khớp lần quét.
+Kiểm tra đầu tệp ngay trên descriptor đã mở trong lúc tạo preview và chạy thử. Chặn `.class` có đầu tệp sai hoặc bị cắt ngắn, PCM hoặc Swift module sai chữ ký và `modules.timestamp` chứa dữ liệu. Mỗi tệp chỉ đọc tối đa 10 byte. Giao diện ghi rõ khả năng tạo lại chưa được xác minh. [Đặc tả JVM](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html), [LLVM Clang ASTWriter](https://github.com/llvm/llvm-project/blob/main/clang/lib/Serialization/ASTWriter.cpp), [Swift ModuleFormat](https://github.com/swiftlang/swift/blob/main/lib/Serialization/ModuleFormat.h)
 
-- Tái hiện bằng project có `pom.xml` và `target/classes/A.class` chứa chuỗi fixture. Helper tại `Tests/OldProjectsTests/SafetyPolicyTests.swift:289–299` đã tạo đúng trường hợp này. Dry-run hiện chấp nhận. Tương tự với tệp đặt tên giống module SwiftPM.
-- **Task riêng** — Giữ các quy tắc này ở mức xem xét. Trước khi cho dọn, xác định bằng chứng nguồn tạo và điều kiện khôi phục cho từng loại. Thêm ca dữ liệu giả đổi đuôi, hardlink phát sinh sau preview, khóa hoặc database nằm trong nhánh mới. Cần xác nhận riêng cho Trash, không dùng lại xác nhận chạy thử.
+- Đầu tệp khớp vẫn có thể do người dùng tự tạo hoặc chép từ bản cài khác. Dấu hiệu định dạng chưa kiểm chứng toàn bộ tệp, nguồn tạo, bộ công cụ, phiên bản phụ thuộc hay bản sao phục hồi. Định dạng bọc khác có thể bị bỏ qua.
+- Trước khi cho dọn một loại, cần chứng minh có thể khôi phục đúng nội dung. Với ModuleCache, cần biết SDK, toolchain và đầu vào còn sẵn. Với Maven và Gradle, cần kiểm tra nguồn, cấu hình build, plugin và phụ thuộc của đúng phiên bản. Một lần build phục hồi cần được xác minh riêng trong môi trường phù hợp. App không tự chạy build trong quá trình quét.
+- Fixture kiểm tra tệp giả đổi đuôi, tệp bị cắt ngắn và đổi nội dung sau preview. Các ca hardlink và tệp được bảo vệ vẫn đạt. P1 về khả năng phục hồi và P1 về danh tính đích vẫn chặn Clean.
 
 ### 3. Một số nguồn inventory có thể đi qua symlink hoặc volume ngoài phạm vi
 
@@ -89,3 +91,35 @@ Rà nguồn, test và workflow chưa thấy credential nhúng. `OldProjects/Clea
 | XCTest đầy đủ, kiểm tra `minos` của binary CI, volume lồng và smoke UI trên Ventura | NOT RUN. Local CLT báo thiếu module XCTest. Workflow macOS chuẩn bị `swift build --product DevCleaner`, kiểm tra `minos` là 13.0 và chạy `swift test`. |
 
 Bộ XCTest còn có ca thay thư mục sau khi liệt kê bằng symlink. Các ca Review dùng `ReviewSelection` như giao diện. Go/no-go giữ theo kết luận ở đầu báo cáo.
+
+### JDK · 13-12-2026
+
+Bộ quét JDK dùng descriptor của Library hệ thống, home, prefix Homebrew hoặc thư mục JAVA_HOME được cấu hình. Mỗi nguồn lấy thiết bị của thư mục gốc làm mốc. Không đi theo symlink để nhận diện bản cài. Vì vậy có thể thiếu JDK chỉ được giới thiệu qua liên kết. Nếu javac hợp lệ nhưng release bị chặn, báo JDK chưa biết phiên bản.
+
+Ba ca trên fixture đạt qua Swift với assertion tạm, gồm nhận diện bình thường, liên kết trong bundle và liên kết qua JAVA_HOME hoặc Homebrew. Chưa kiểm thử mount lồng. Các nguồn inventory khác vẫn cần rà riêng. Giữ khóa Clean.
+
+### Node.js, NVM và npm · 13-12-2026
+
+NVM giữ descriptor gốc cho các bản Node và gói npm đi kèm. Các nguồn dùng chung giới hạn liệt kê và đo kích thước. Thư mục mặc định dưới home lấy home làm mốc. Prefix hệ thống và gốc cấu hình riêng lấy chính thư mục đó làm mốc. Chặn đổi thiết bị dưới mốc và không resolve symlink để khử trùng. Gói liên kết chỉ hiện tên liên kết. Bản Node chỉ có đường dẫn qua symlink có thể bị bỏ qua. Với Homebrew, quét trực tiếp keg có receipt để vẫn nhận diện được Node.
+
+Đạt 8 ca fixture qua Swift với assertion tạm, gồm 4 ca mới về NVM, npm, Node toàn cục và Node trong Cellar. Chưa thử mount lồng hay chạy XCTest trên CI. P1 inventory còn mở ở các nguồn khác.
+
+### Python, pyenv và venv · 13-12-2026
+
+Quét framework, pyenv, prefix hệ thống và framework trong keg Python có receipt bằng descriptor. Với thư mục được chọn, đọc pyvenv.cfg trực tiếp hoặc trong .venv và venv dưới cùng mốc thiết bị. Từ chối metadata có nhiều hardlink. Gốc cấu hình riêng và từng thư mục chọn là các mốc độc lập. Bản cài chỉ có symlink có thể không hiện. Khi có nhiều bộ header, chỉ dùng bộ khớp nhánh phiên bản xác định được từ thư mục.
+
+Đạt 12 ca fixture qua Swift với assertion tạm, gồm 3 ca mới và hồi quy venv. Chưa thử volume lồng, XCTest đầy đủ hoặc máy thật. P1 còn mở cho Maven, Gradle và Docker. Clean vẫn khóa.
+
+### Maven và Gradle · 13-12-2026
+
+Giữ descriptor của home hoặc thư mục wrapper đã cấu hình trong suốt quá trình tìm bản cài và kiểm tra tên JAR. Dùng prefix cho Homebrew, kiểm tra libexec của keg có receipt. Thư mục cài đặt được cấu hình riêng có mốc thiết bị riêng. Chặn symlink, kể cả launcher. Bản cài chỉ có liên kết có thể bị bỏ qua. Nếu nhiều JAR lõi cùng khớp, giữ phiên bản chưa biết và đánh dấu báo cáo chưa đầy đủ.
+
+Trước sửa, 9 assertion thất bại khi kiểm tra liên kết. Sau sửa, 16 ca fixture đạt qua Swift với assertion tạm, gồm 4 ca mới. Typecheck Intel và ARM đạt. Volume lồng, XCTest và CI chưa chạy. Docker còn cần rà. Clean vẫn khóa.
+
+### Docker · 13-12-2026
+
+Đọc Info.plist và nhận diện CLI qua descriptor của Applications, home hoặc prefix. Kiểm tra CLI trong bundle để nhận diện cả khi đường dẫn ngoài là symlink. Chỉ truy vấn khi Desktop đang chạy và socket dưới home đúng loại, thuộc người dùng hiện tại và có một liên kết. Kiểm tra lại thiết bị và inode trước và sau từng GET. Bỏ phản hồi khi phát hiện thay đổi và dừng các truy vấn còn lại.
+
+**Giới hạn P1 còn mở** — curl kết nối theo đường dẫn. Việc kiểm tra trước và sau không loại trừ trường hợp socket bị đổi rồi khôi phục trong lúc kết nối, cũng không xác thực tiến trình phía bên kia. Không coi đây là bảo đảm danh tính đầu cuối.
+
+Trước sửa, 5 assertion lỗi trên fixture. Sau sửa, 21 ca đạt với assertion tạm. Trong ca Docker, tệp thường thay socket qua điều kiện loại tệp dành cho test, truy vấn dùng phản hồi giả. Có kiểm tra riêng mã mặc định từ chối tệp thường. Chưa thử Docker thật, volume lồng, XCTest hoặc CI. Clean vẫn khóa.

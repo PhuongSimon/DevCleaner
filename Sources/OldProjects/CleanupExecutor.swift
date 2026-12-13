@@ -81,15 +81,11 @@ public enum ReviewDryRun {
 }
 
 public enum CleanupExecutor {
-    // No CI evidence yet. FileManager's path-based move cannot pin the inspected inode.
-    // Both conditions must be resolved in code before the real adapter can be released.
+    // A real move needs to preserve the verified target and its contents through the move.
     public static var canClean: Bool { false }
 
     public static func run(_ selection: ReviewSelection) -> [ReviewResult] {
-        guard canClean else { return ReviewBatch.process(selection, operation: .locked) }
-        return ReviewBatch.process(selection, operation: .trash { url in
-            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
-        })
+        ReviewBatch.process(selection, operation: .locked)
     }
 }
 
@@ -97,11 +93,12 @@ enum ReviewBatch {
     enum Operation {
         case check
         case locked
-        case trash((URL) throws -> Void)
+        // Tests supply a fixture-only operation to exercise batch behavior.
+        case simulateTrash((URL) throws -> Void)
 
         func accepts(_ purpose: ReviewSelection.Purpose) -> Bool {
             switch (self, purpose) {
-            case (.check, .dryRun), (.trash, .trash): return true
+            case (.check, .dryRun), (.simulateTrash, .trash): return true
             default: return false
             }
         }
@@ -149,7 +146,7 @@ enum ReviewBatch {
             return .blocked(.incomplete)
         }
 
-        guard case .trash(let move) = operation else { return .checked }
+        guard case .simulateTrash(let move) = operation else { return .checked }
         do {
             try move(item.url)
             return .moved

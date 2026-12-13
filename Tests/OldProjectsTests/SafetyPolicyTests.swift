@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import FixtureSupport
 import XCTest
@@ -6,6 +7,11 @@ import XCTest
 final class SafetyPolicyTests: XCTestCase {
     private let files = FileManager.default
     private let cache = ".build/arm64-apple-macosx/debug/ModuleCache"
+
+    // Synthetic headers for the format checks. No fixture requires a compiler or build tool.
+    private let classFile = Data([0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 61, 0, 3] + Array(repeating: 0, count: 14))
+    private let pcmFile = Data([0x43, 0x50, 0x43, 0x48, 0])
+    private let swiftModuleFile = Data([0xE2, 0x9C, 0xA8, 0x0E, 0])
 
     func testFixtureRejectsReplacedDirectoryAndUnexpectedMoveSource() throws {
         let container = try fixture()
@@ -37,9 +43,11 @@ final class SafetyPolicyTests: XCTestCase {
         let root = try fixture()
         let app = try maven("app", in: root)
         try write("build.gradle.kts", in: app)
-        try write("build/classes/kotlin/main/demo/Example.class", in: app)
+        try write("build/classes/kotlin/main/demo/Example.class", in: app, contents: classFile)
         try write("Package.swift", in: app)
-        try write(cache + "/ABCDEF123/Foundation-123ABC.pcm", in: app)
+        try write(cache + "/ABCDEF123/Foundation-123ABC.pcm", in: app, contents: pcmFile)
+        try write(cache + "/Foundation-123ABC.swiftmodule", in: app, contents: swiftModuleFile)
+        try write(cache + "/modules.timestamp", in: app, contents: Data())
         try write("package.json", in: app)
         try write("node_modules/package/index.js", in: app)
         try write("pyproject.toml", in: app)
@@ -64,7 +72,7 @@ final class SafetyPolicyTests: XCTestCase {
         XCTAssertFalse(request.ready)
         request.confirm(app, enabled: true)
         XCTAssertFalse(CleanupExecutor.canClean)
-        XCTAssertEqual(process(request, operation: .trash { _ in XCTFail("Dry-run authorization reused") }),
+        XCTAssertEqual(process(request, operation: .simulateTrash { _ in XCTFail("Dry-run authorization reused") }),
                        [.blocked(.locked), .blocked(.locked)])
         XCTAssertEqual(process(request), [.checked, .checked])
         XCTAssertEqual(process(request), [.blocked(.locked), .blocked(.locked)])
@@ -124,7 +132,7 @@ final class SafetyPolicyTests: XCTestCase {
         try files.createSymbolicLink(at: other.appendingPathComponent("target/classes/B.class"), withDestinationURL: file)
         XCTAssertEqual(try OldProjectsScanner.scan(roots: [other]).review.items.first?.block, .link)
         try write("Package.swift", in: app)
-        try write(cache + "/ABCDEF123/Foundation-123ABC.pcm", in: app)
+        try write(cache + "/ABCDEF123/Foundation-123ABC.pcm", in: app, contents: pcmFile)
         try write(cache + "/helper.swift", in: app)
         XCTAssertFalse(try OldProjectsScanner.scan(roots: [app]).review.items.contains { $0.block == nil })
     }
@@ -191,7 +199,7 @@ final class SafetyPolicyTests: XCTestCase {
         let first = try confirmed([app])
         let file = app.appendingPathComponent("target/classes/A.class")
         try files.moveItem(at: file, to: root.appendingPathComponent("saved.class"))
-        try write("target/classes/A.class", in: app)
+        try write("target/classes/A.class", in: app, contents: classFile)
         XCTAssertEqual(refused(first), [.blocked(.changed)])
 
         let second = try confirmed([app])
@@ -208,7 +216,7 @@ final class SafetyPolicyTests: XCTestCase {
     func testNonmatchingRuleMissingManifestAndPartialScanFailClosed() throws {
         let root = try fixture()
         let app = try maven("app", in: root)
-        try write("build/classes/java/main/demo/Example.class", in: app)
+        try write("build/classes/java/main/demo/Example.class", in: app, contents: classFile)
         try write("package.json", in: app)
         try write("build/asset-manifest.json", in: app)
         let preview = try OldProjectsScanner.scan(roots: [app]).review
@@ -222,11 +230,54 @@ final class SafetyPolicyTests: XCTestCase {
         XCTAssertEqual(refused(selection), [.blocked(.missing)])
     }
 
+    func testMisnamedAndTruncatedBuildOutputsCannotBeSelected() throws {
+        let root = try fixture()
+        let java = try maven("java", in: root)
+        let gradle = try maven("gradle", in: root)
+        try write("target/classes/Notes.class", in: java, contents: Data("fixture notes".utf8))
+        try write("build.gradle", in: gradle)
+        try write("build/classes/java/main/demo/Truncated.class", in: gradle, contents: Data(classFile.prefix(10)))
+        let swift = try maven("swift", in: root)
+        try write("Package.swift", in: swift)
+        try write(cache + "/ABCDEF123/Foundation-123ABC.pcm", in: swift, contents: swiftModuleFile)
+        let marker = try maven("marker", in: root)
+        try write("Package.swift", in: marker)
+        try write(cache + "/ABCDEF123/Foundation-123ABC.pcm", in: marker, contents: pcmFile)
+        try write(cache + "/modules.timestamp", in: marker)
+
+        for (project, targetName) in [(java, "target"), (gradle, "build"), (swift, "ModuleCache"), (marker, "ModuleCache")] {
+            let preview = try OldProjectsScanner.scan(roots: [project]).review
+            let item = try XCTUnwrap(preview.items.first { $0.url.lastPathComponent == targetName })
+            XCTAssertEqual(item.block, .unrecognizedFormat)
+            var selection = ReviewSelection(preview: preview)
+            selection.select(item.id, enabled: true)
+            XCTAssertTrue(selection.selected.isEmpty)
+        }
+    }
+
+    func testDryRunRechecksArtifactHeaderAfterPreview() throws {
+        let root = try fixture()
+        let app = try maven("app", in: root)
+        let preview = try OldProjectsScanner.scan(roots: [app]).review
+        let item = try XCTUnwrap(preview.items.first)
+        var selection = ReviewSelection(preview: preview)
+        selection.select(item.id, enabled: true)
+        selection.confirm(app, enabled: true)
+        XCTAssertTrue(selection.ready)
+
+        let file = item.url.appendingPathComponent("classes/A.class")
+        let replacement = Data(repeating: 0x41, count: classFile.count)
+        try replacement.write(to: file)
+
+        XCTAssertEqual(ReviewDryRun.run(selection).map(\.outcome), [.blocked(.unrecognizedFormat)])
+        XCTAssertEqual(try Data(contentsOf: file), replacement)
+    }
+
     func testWrongVolumeAndCacheWithoutCompiledModulesFailClosed() throws {
         let root = try fixture()
         let app = try maven("app", in: root)
         try write("Package.swift", in: app)
-        try write(cache + "/modules.timestamp", in: app)
+        try write(cache + "/modules.timestamp", in: app, contents: Data())
         let preview = try OldProjectsScanner.scan(roots: [app]).review
         XCTAssertEqual(preview.items.first { $0.url.lastPathComponent == "ModuleCache" }?.block, .incomplete)
         let target = try XCTUnwrap(preview.items.first { $0.url.lastPathComponent == "target" })
@@ -252,7 +303,7 @@ final class SafetyPolicyTests: XCTestCase {
         request.confirm(other, enabled: true)
         let finished = expectation(description: "Stop before second fixture")
         Task { [request] in
-            let results = self.process(request, operation: .trash { url in
+            let results = self.process(request, operation: .simulateTrash { url in
                 try self.fakeTrash(url, expectedProject: app, destination: app.appendingPathComponent("fixture-trash"))
                 withUnsafeCurrentTask { $0?.cancel() }
             })
@@ -271,7 +322,7 @@ final class SafetyPolicyTests: XCTestCase {
         try files.createDirectory(at: quarantine, withIntermediateDirectories: false)
         let request = try confirmed([app, other])
         var recorded: [ReviewResult] = []
-        let results = ReviewBatch.process(request, operation: .trash { url in
+        let results = ReviewBatch.process(request, operation: .simulateTrash { url in
             if url.deletingLastPathComponent().path == app.path { throw CocoaError(.fileWriteNoPermission) }
             try self.fakeTrash(url, expectedProject: other, destination: quarantine.appendingPathComponent("target"))
         }, audit: { scan, result in
@@ -293,7 +344,7 @@ final class SafetyPolicyTests: XCTestCase {
         let other = try maven("other", in: root)
         let request = try confirmed([app, other])
         var calls = 0
-        let results = process(request, operation: .trash { url in
+        let results = process(request, operation: .simulateTrash { url in
             calls += 1
             try self.fakeTrash(url, expectedProject: app, destination: app.appendingPathComponent("fixture-trash"))
             let next = other.appendingPathComponent("target")
@@ -303,6 +354,80 @@ final class SafetyPolicyTests: XCTestCase {
         })
         XCTAssertEqual(calls, 1)
         XCTAssertEqual(results, [.moved, .blocked(.link)])
+    }
+
+    func testPublicCleanupBlocksConfirmedSelectionAndPreservesDryRun() throws {
+        let root = try fixture()
+        let app = try maven("app", in: root)
+        let request = try confirmed([app])
+        let candidate = try XCTUnwrap(request.items.first)
+        let original = try stamp(candidate.url)
+
+        XCTAssertFalse(CleanupExecutor.canClean)
+        let blocked = CleanupExecutor.run(request)
+        XCTAssertEqual(blocked.map(\.id), [candidate.id])
+        XCTAssertEqual(blocked.map(\.outcome), [.blocked(.locked)])
+
+        var dryRun = ReviewSelection(preview: request.preview)
+        dryRun.select(candidate.id, enabled: true)
+        dryRun.confirm(app, enabled: true)
+        XCTAssertEqual(ReviewDryRun.run(dryRun).map(\.outcome), [.checked])
+        XCTAssertEqual(try stamp(candidate.url), original)
+        XCTAssertEqual(try Data(contentsOf: candidate.url.appendingPathComponent("classes/A.class")), classFile)
+    }
+
+    func testPathCanPointToNewTargetAfterValidation() throws {
+        let root = try fixture()
+        let app = try maven("app", in: root)
+
+        try assertChangeAfterValidation(app, replacesTarget: true, reason: .changed) { target in
+            try self.files.moveItem(at: target, to: app.appendingPathComponent("saved-target"))
+            try self.write("target/classes/A.class", in: app, contents: self.classFile)
+        }
+        try assertChangeAfterValidation(app, replacesTarget: true, reason: .changed) { _ in
+            try self.files.moveItem(at: app, to: root.appendingPathComponent("saved-project"))
+            _ = try self.maven("app", in: root)
+        }
+    }
+
+    func testSameTargetInodeCanAcquireProtectedContentsAfterValidation() throws {
+        let root = try fixture()
+        let app = try maven("app", in: root)
+
+        try assertChangeAfterValidation(app, replacesTarget: false, reason: .protectedContent) { _ in
+            try self.write("target/classes/.env", in: app)
+        }
+    }
+
+    private func assertChangeAfterValidation(_ project: URL, replacesTarget: Bool, reason: ReviewBlock,
+                                             change: @escaping (URL) throws -> Void) throws {
+        let request = try confirmed([project])
+        let candidate = try XCTUnwrap(request.items.first)
+        let expected = try XCTUnwrap(candidate.snapshot).target
+        var validationFailure: ReviewBlock?
+        let results = process(request, operation: .simulateTrash { url in
+            XCTAssertEqual(try self.stamp(url), expected)
+            try change(url)
+            let current = try self.stamp(url)
+            XCTAssertEqual(current.device, expected.device)
+            XCTAssertEqual(current.inode != expected.inode, replacesTarget)
+            do {
+                try SafetyPolicy.revalidate(candidate)
+                XCTFail("Expected a filesystem change to invalidate the preview")
+            } catch let block as ReviewBlock {
+                validationFailure = block
+            }
+            throw WorkspaceFixture.SafetyError.unexpectedSource
+        })
+        XCTAssertEqual(validationFailure, reason)
+        XCTAssertEqual(results, [.blocked(.trashFailed)])
+        XCTAssertTrue(files.fileExists(atPath: candidate.url.path))
+    }
+
+    private func stamp(_ url: URL) throws -> FileStamp {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { throw CocoaError(.fileReadUnknown) }
+        return FileStamp(info)
     }
 
     private func fixture() throws -> URL {
@@ -323,14 +448,14 @@ final class SafetyPolicyTests: XCTestCase {
     private func maven(_ path: String, in root: URL) throws -> URL {
         let app = root.appendingPathComponent(path, isDirectory: true)
         try write("pom.xml", in: app)
-        try write("target/classes/A.class", in: app)
+        try write("target/classes/A.class", in: app, contents: classFile)
         return app
     }
 
-    private func write(_ name: String, in root: URL) throws {
+    private func write(_ name: String, in root: URL, contents: Data = Data("fixture".utf8)) throws {
         let file = root.appendingPathComponent(name)
         try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("fixture".utf8).write(to: file, options: .withoutOverwriting)
+        try contents.write(to: file, options: .withoutOverwriting)
     }
 
     private func assertUnsafe(project: URL, target: URL) {
@@ -352,7 +477,7 @@ final class SafetyPolicyTests: XCTestCase {
     }
 
     private func refused(_ selection: ReviewSelection) -> [ReviewResult.Outcome] {
-        process(selection, operation: .trash { _ in XCTFail("Unexpected Trash call") })
+        process(selection, operation: .simulateTrash { _ in XCTFail("Unexpected Trash call") })
     }
 
     private func process(_ selection: ReviewSelection, operation: ReviewBatch.Operation = .check) -> [ReviewResult.Outcome] {

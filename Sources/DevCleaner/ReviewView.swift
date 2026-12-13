@@ -20,8 +20,8 @@ struct ReviewView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Review & Clean").font(.title)
-            Text("Chạy thử kiểm tra lại đường dẫn, quyền và nội dung từng mục. Clean đang khóa trong khi chờ kiểm thử CI và xác minh an toàn khi chuyển vào Trash.")
+            Text("Xem trước và chạy thử").font(.title)
+            Text("Chạy thử kiểm tra lại đường dẫn, quyền và nội dung từng mục. Chức năng chuyển vào Trash đang khóa.")
             Text("Dự án đã deploy vẫn có thể cần build lại. Hãy kiểm tra source, lockfile và bản sao trước khi dọn.")
                 .foregroundStyle(.secondary)
             if selection.preview.isPartial {
@@ -44,8 +44,6 @@ struct ReviewView: View {
             if !outcomes.isEmpty {
                 summary
             }
-            Text("Chuyển vào Trash chưa giải phóng dung lượng. Dung lượng chỉ được thu hồi sau khi bạn dọn Trash.")
-                .font(.callout).foregroundStyle(.secondary)
             HStack {
                 if let worker {
                     ProgressView().controlSize(.small)
@@ -57,10 +55,8 @@ struct ReviewView: View {
                 Button("Đóng") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                     .disabled(worker != nil)
-                Button("Chạy thử") { start(dryRun: true) }
+                Button("Chạy thử") { startDryRun() }
                     .disabled(!editable || !selection.ready)
-                Button("Clean") { start(dryRun: false) }
-                    .disabled(!CleanupExecutor.canClean || !editable || !selection.ready)
             }
         }
         .padding(20)
@@ -81,15 +77,15 @@ struct ReviewView: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.url.path).font(.headline).fixedSize(horizontal: false, vertical: true)
-                Text("Nguồn • \(item.evidence)")
+                Text("Dấu hiệu nhận diện • \(item.evidence)")
                 Text("Ước tính • \(item.size.formatted(.byteCount(style: .file))) (\(item.size) byte)")
                 if let reason = item.block {
                     Text("Bị chặn • \(reason.message)").foregroundStyle(.secondary)
                 } else {
                     Text(item.isCache
-                         ? "Cache có thể tạo lại • Cấu trúc ModuleCache khớp SwiftPM. Lần build sau có thể chậm hơn."
-                         : "Cần xem xét • Chỉ tìm thấy đầu ra .class đúng cấu trúc. Có thể cần biên dịch lại.")
-                    Text("Thao tác dự kiến • Chuyển thư mục vào Trash").foregroundStyle(.secondary)
+                         ? "ModuleCache • Bố cục và phần đầu tệp khớp."
+                         : "Tệp .class • Bố cục và phần đầu tệp khớp.")
+                    Text("Chưa xác minh khả năng tạo lại.").foregroundStyle(.secondary)
                 }
                 if let result = outcomes.first(where: { $0.id == item.id }) {
                     switch result.outcome {
@@ -117,17 +113,16 @@ struct ReviewView: View {
 
     private var summary: some View {
         let checked = outcomes.filter { $0.outcome == .checked }.count
-        let moved = outcomes.filter { $0.outcome == .moved }.count
-        let other = outcomes.count - checked - moved
-        return Text("Chạy thử đạt \(checked) • Đã chuyển \(moved) • Bỏ qua hoặc lỗi \(other). Quét lại để xác nhận lượt mới.")
+        let other = outcomes.count - checked
+        return Text("Chạy thử đạt \(checked) • Bỏ qua hoặc lỗi \(other). Quét lại để xác nhận lượt mới.")
     }
 
     @MainActor
-    private func start(dryRun: Bool) {
-        guard editable, selection.ready, dryRun || CleanupExecutor.canClean else { return }
+    private func startDryRun() {
+        guard editable, selection.ready else { return }
         let request = selection
         let task = Task.detached(priority: .utility) {
-            dryRun ? ReviewDryRun.run(request) : CleanupExecutor.run(request)
+            ReviewDryRun.run(request)
         }
         worker = task
         Task {
@@ -144,6 +139,7 @@ private extension ReviewBlock {
         case .unsafePath: return "Đường dẫn được bảo vệ hoặc gốc quá rộng."
         case .unsupported: return "Loại đầu ra này chỉ được xem. Quy tắc dọn chưa hỗ trợ."
         case .protectedContent: return "Cây chứa dữ liệu được bảo vệ hoặc ngoài cấu trúc cho phép."
+        case .unrecognizedFormat: return "Nội dung tệp không khớp định dạng dự kiến."
         case .link: return "Phát hiện liên kết tượng trưng hoặc tệp có nhiều liên kết."
         case .volume: return "Đường dẫn đi qua volume khác."
         case .changed: return "Danh tính hoặc nội dung đã thay đổi. Hãy quét lại."

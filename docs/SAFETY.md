@@ -2,7 +2,7 @@
 
 ## Phạm vi quét và phân loại
 
-- Scan và inventory chỉ đọc metadata. Mỗi nguồn khai báo root được phép, giới hạn duyệt và volume. Root project do người dùng chọn bằng `NSOpenPanel`. Từ chối root quá rộng như toàn ổ hoặc toàn bộ home. Bỏ qua symlink, thư mục gắn volume khác và mục thiếu quyền. Nếu dừng do giới hạn hoặc lỗi, hiển thị phần chưa kiểm tra.
+- Scan và inventory ở chế độ chỉ đọc. Review kiểm tra thêm đầu tệp của một số đầu ra build trong phạm vi đã chọn. Mỗi nguồn khai báo root được phép, giới hạn duyệt và volume. Root project do người dùng chọn bằng `NSOpenPanel`. Từ chối root quá rộng như toàn ổ hoặc toàn bộ home. Bỏ qua symlink, thư mục gắn volume khác và mục thiếu quyền. Nếu dừng do giới hạn hoặc lỗi, hiển thị phần chưa kiểm tra.
 - Giữ phạm vi thử nghiệm trong workspace. Chỉ tạo và thay đổi dữ liệu giả trong fixture tạm. Dùng dịch vụ Trash giả trong test. Không chạy lệnh dọn thật, yêu cầu nâng quyền hoặc cài tool local.
 
 | Phân loại | Điều kiện và hành động |
@@ -12,6 +12,7 @@
 | Không cho xóa | Source, secrets, khóa/chứng chỉ, cơ sở dữ liệu, cấu hình dự án, package đã cài, runtime, SDK, Docker và volume. Chặn mục hoặc cây chứa nội dung được bảo vệ, chưa xác minh hoặc không thể kiểm tra đầy đủ. |
 
 - Mỗi quy tắc allowlist ghi root, mẫu thành phần đường dẫn, loại mục, nguồn nhận diện, loại nội dung được phép và điều kiện loại trừ. Khởi đầu với output build đã nhận diện trong vùng DerivedData mặc định của Xcode, hoặc `.build` tại gốc Swift Package người dùng chọn khi kiểm tra được toàn bộ cây và xác minh bố cục được hỗ trợ. Chỉ tên thư mục, ngày sửa đổi hay dung lượng đều chưa đủ để cấp quyền. Chặn cả mục cha nếu có nhánh chưa xác minh.
+- ModuleCache và thư mục đầu ra JVM hiện chỉ dùng cho xem trước và chạy thử. Bố cục và chữ ký đầu tệp hỗ trợ nhận diện định dạng. Xác minh khả năng phục hồi cần bằng chứng riêng.
 - Chỉ thu thập inventory package, runtime, SDK và Docker. Không tự uninstall, prune, dừng container hoặc thay đổi volume. Khi không xác minh được phiên bản, trạng thái hoặc dung lượng, hiển thị chưa biết. Ngày sửa đổi chỉ được hiển thị với nhãn ngày sửa đổi.
 
 ## Xem trước, xác nhận và thực thi

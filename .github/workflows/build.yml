@@ -1,6 +1,10 @@
 name: Build DevCleaner DMG
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ci/ventura-preview
 
 permissions:
   contents: read

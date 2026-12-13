@@ -139,6 +139,7 @@ struct ReviewSnapshot: Equatable, Sendable {
                 try walk(child.fd, path: childPath, rule: rule, device: device,
                          budget: &budget, entries: &entries, bytes: &bytes)
             } else {
+                try checkHeader(child.fd, name: name, size: info.size, rule: rule)
                 let (sum, overflow) = bytes.addingReportingOverflow(info.size)
                 guard !overflow, info.size >= 0 else { throw ReviewBlock.incomplete }
                 bytes = sum
@@ -146,6 +147,31 @@ struct ReviewSnapshot: Equatable, Sendable {
             guard try stamp(child.fd) == info, try lookup(fd, name) == info else { throw ReviewBlock.changed }
         }
         guard bytes > initialBytes else { throw ReviewBlock.incomplete }
+    }
+
+    // The header filters out misnamed files. It does not establish origin or reproducibility.
+    private static func checkHeader(_ fd: Int32, name: String, size: off_t, rule: OutputRule) throws {
+        if rule == .moduleCache, name == "modules.timestamp" {
+            guard size == 0 else { throw ReviewBlock.unrecognizedFormat }
+            return
+        }
+
+        let readCount = rule == .moduleCache ? 4 : 10
+        var header = [UInt8](repeating: 0, count: readCount)
+        let bytesRead = header.withUnsafeMutableBytes { pread(fd, $0.baseAddress, $0.count, 0) }
+        guard bytesRead >= 0 else { throw failure() }
+        guard bytesRead == readCount else { throw ReviewBlock.unrecognizedFormat }
+
+        if rule == .moduleCache {
+            let magic: [UInt8] = name.hasSuffix(".pcm") ? [0x43, 0x50, 0x43, 0x48] : [0xE2, 0x9C, 0xA8, 0x0E]
+            guard header == magic, size > off_t(readCount) else { throw ReviewBlock.unrecognizedFormat }
+        } else {
+            let majorVersion = UInt16(header[6]) << 8 | UInt16(header[7])
+            let constantPoolCount = UInt16(header[8]) << 8 | UInt16(header[9])
+            guard header.prefix(4).elementsEqual([0xCA, 0xFE, 0xBA, 0xBE]),
+                  size >= 24, majorVersion >= 45, constantPoolCount > 1
+            else { throw ReviewBlock.unrecognizedFormat }
+        }
     }
 
     private static func lookup(_ parent: Int32, _ name: String) throws -> FileStamp {

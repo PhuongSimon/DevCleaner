@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import FixtureSupport
 import XCTest
@@ -74,6 +75,180 @@ final class PackageInventoryTests: XCTestCase {
         XCTAssertEqual(try contentSnapshot(fixture), before)
     }
 
+    func testNVMRejectsLinkedVersionsAndBinary() throws {
+        let fixture = try makeFixture()
+        try write("other/node/v99/bin/node", "", in: fixture)
+        try write("other/node/v99/lib/node_modules/leak/package.json", #"{"name":"leak"}"#, in: fixture)
+        try write("h/.nvm/marker", "", in: fixture)
+        try write("custom/versions/node/v18/bin/marker", "", in: fixture)
+        try write("custom/versions/node/v20/bin/node", "", in: fixture)
+        try write("custom/versions/node/v20/lib/node_modules/ok/package.json", #"{"name":"ok"}"#, in: fixture)
+        for (link, target) in [("h/.nvm/versions", "other"),
+                               ("custom/versions/node/v18/bin/node", "other/node/v99/bin/node")] {
+            try FileManager.default.createSymbolicLink(at: fixture.appendingPathComponent(link),
+                                                       withDestinationURL: fixture.appendingPathComponent(target))
+        }
+        let before = try contentSnapshot(fixture)
+        let reports = try scan(fixture, environment: ["NVM_DIR": fixture.appendingPathComponent("custom").path])
+        XCTAssertEqual(reports[.node]?.items.map(\.version), ["v20"])
+        XCTAssertEqual(reports[.npm]?.items.map(\.name), ["ok"])
+        XCTAssertEqual(reports[.node]?.issues, [.incomplete])
+        XCTAssertEqual(reports[.npm]?.issues, [.incomplete])
+        XCTAssertEqual(try contentSnapshot(fixture), before)
+    }
+
+    func testNPMRejectsLinkedLibraryScopeAndManifest() throws {
+        let fixture = try makeFixture()
+        let prefix = "h/.nvm/versions/node/v22/"
+        let modules = "s/usr/local/lib/node_modules/"
+        try write(prefix + "bin/node", "", in: fixture)
+        try write(modules + "cli/marker", "", in: fixture)
+        try write("other/node_modules/leak/package.json", #"{"name":"leak"}"#, in: fixture)
+        for (link, target) in [(prefix + "lib", "other"), (modules + "@group", "other/node_modules"),
+                               (modules + "cli/package.json", "other/node_modules/leak/package.json")] {
+            try FileManager.default.createSymbolicLink(at: fixture.appendingPathComponent(link),
+                                                       withDestinationURL: fixture.appendingPathComponent(target))
+        }
+        let reports = try scan(fixture)
+        XCTAssertEqual(reports[.node]?.items.map(\.version), ["v22"])
+        XCTAssertEqual(reports[.node]?.issues, [])
+        XCTAssertEqual(reports[.npm]?.items.count, 0)
+        XCTAssertEqual(reports[.npm]?.issues, [.incomplete])
+    }
+
+    func testNodeReadsBrewKegWithoutFollowingPrefixLink() throws {
+        let fixture = try makeFixture()
+        let keg = "s/usr/local/Cellar/node@20/20.1.0/"
+        try write(keg + "INSTALL_RECEIPT.json", "{}", in: fixture)
+        try write(keg + "bin/node", "", in: fixture)
+        try write(keg + "include/node/node_version.h",
+                  "#define NODE_MAJOR_VERSION 20\n#define NODE_MINOR_VERSION 1\n#define NODE_PATCH_VERSION 0", in: fixture)
+        try write("s/usr/local/bin/marker", "", in: fixture)
+        try FileManager.default.createSymbolicLink(at: fixture.appendingPathComponent("s/usr/local/bin/node"),
+                                                   withDestinationURL: fixture.appendingPathComponent(keg + "bin/node"))
+        let report = try XCTUnwrap(scan(fixture)[.node])
+        XCTAssertEqual(report.items.map(\.version), ["20.1.0"])
+        XCTAssertEqual(report.items.first?.origin, fixture.appendingPathComponent(keg + "bin/node").path)
+    }
+
+    func testNodeRejectsLinkedGlobalBinaryAndHeader() throws {
+        let fixture = try makeFixture()
+        try write("other/bin/node", "", in: fixture)
+        try write("other/include/node/node_version.h",
+                  "#define NODE_MAJOR_VERSION 99\n#define NODE_MINOR_VERSION 1\n#define NODE_PATCH_VERSION 0", in: fixture)
+        try write("s/usr/local/bin/marker", "", in: fixture)
+        try write("s/opt/homebrew/bin/node", "", in: fixture)
+        for (link, target) in [("s/usr/local/bin/node", "other/bin/node"), ("s/opt/homebrew/include", "other/include")] {
+            try FileManager.default.createSymbolicLink(at: fixture.appendingPathComponent(link),
+                                                       withDestinationURL: fixture.appendingPathComponent(target))
+        }
+        let report = try XCTUnwrap(scan(fixture)[.node])
+        XCTAssertEqual(report.items.count, 1)
+        XCTAssertNil(report.items.first?.version)
+        XCTAssertEqual(report.issues, [.incomplete])
+    }
+
+    func testJDKRejectsLinkedBundleCompilerAndRelease() throws {
+        let fixture = try makeFixture()
+        let base = "s/Library/Java/JavaVirtualMachines/"
+        let external = "other.jdk/Contents/Home/"
+        try write(external + "bin/javac", "", in: fixture)
+        try write(external + "release", "JAVA_VERSION=99", in: fixture)
+        try write(base + "valid.jdk/Contents/Home/bin/javac", "", in: fixture)
+        try write(base + "valid.jdk/Contents/Home/release", "JAVA_VERSION=21", in: fixture)
+        try write(base + "metadata.jdk/Contents/Home/bin/javac", "", in: fixture)
+        try write(base + "compiler.jdk/Contents/Home/bin/marker", "", in: fixture)
+        for (name, target) in [("alias.jdk", "other.jdk"),
+                               ("compiler.jdk/Contents/Home/bin/javac", external + "bin/javac"),
+                               ("metadata.jdk/Contents/Home/release", external + "release")] {
+            try FileManager.default.createSymbolicLink(at: fixture.appendingPathComponent(base + name),
+                                                       withDestinationURL: fixture.appendingPathComponent(target))
+        }
+        let before = try contentSnapshot(fixture)
+        let report = try XCTUnwrap(scan(fixture)[.jdk])
+        XCTAssertEqual(report.items.count, 2)
+        XCTAssertEqual(report.items.compactMap(\.version), ["21"])
+        XCTAssertEqual(report.issues, [.incomplete])
+        XCTAssertEqual(try contentSnapshot(fixture), before)
+    }
+
+    func testJDKRejectsLinkedJavaHomeAndBrewLibexec() throws {
+        let fixture = try makeFixture()
+        let keg = "s/usr/local/Cellar/openjdk/21/"
+        let root = "outside/openjdk.jdk/Contents/Home"
+        try write(keg + "INSTALL_RECEIPT.json", "{}", in: fixture)
+        try write(root + "/bin/javac", "", in: fixture)
+        try write(root + "/release", "JAVA_VERSION=99", in: fixture)
+        try FileManager.default.createSymbolicLink(at: fixture.appendingPathComponent(keg + "libexec"),
+                                                   withDestinationURL: fixture.appendingPathComponent("outside"))
+        let alias = fixture.appendingPathComponent("configured")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: fixture.appendingPathComponent(root))
+        let report = try XCTUnwrap(scan(fixture, environment: ["JAVA_HOME": alias.path])[.jdk])
+        XCTAssertTrue(report.items.isEmpty)
+        XCTAssertEqual(report.issues, [.incomplete])
+        let valid = try XCTUnwrap(scan(fixture, environment: ["JAVA_HOME": fixture.appendingPathComponent(root).path])[.jdk])
+        XCTAssertEqual(valid.items.map(\.version), ["99"])
+    }
+
+    func testPythonReadsVersionedPyenvAndBrewWithoutResolvingAliases() throws {
+        let fixture = try makeFixture()
+        let pyenv = "custom/versions/3.11.9/"
+        let keg = "s/usr/local/Cellar/python@3.12/3.12.8/"
+        let framework = keg + "Frameworks/Python.framework/Versions/3.12/"
+        try write(pyenv + "bin/python3.11", "", in: fixture)
+        try write(pyenv + "include/python3.10/patchlevel.h",
+                  "#define PY_MAJOR_VERSION 3\n#define PY_MINOR_VERSION 10\n#define PY_MICRO_VERSION 1", in: fixture)
+        try write(keg + "INSTALL_RECEIPT.json", "{}", in: fixture)
+        try write(framework + "bin/python3.12", "", in: fixture)
+        try write(framework + "include/python3.12/patchlevel.h",
+                  "#define PY_MAJOR_VERSION 3\n#define PY_MINOR_VERSION 12\n#define PY_MICRO_VERSION 8", in: fixture)
+        try write("other/python3", "", in: fixture)
+        try FileManager.default.createSymbolicLink(at: fixture.appendingPathComponent(pyenv + "bin/python3"),
+                                                   withDestinationURL: fixture.appendingPathComponent("other/python3"))
+        let environment = ["PYENV_ROOT": fixture.appendingPathComponent("custom").path]
+        let report = try XCTUnwrap(scan(fixture, environment: environment)[.python])
+        XCTAssertEqual(report.items.compactMap(\.version).sorted(), ["3.11.9", "3.12.8"])
+        XCTAssertEqual(report.issues, [])
+    }
+
+    func testPythonRejectsLinkedVersionsBinaryAndInclude() throws {
+        let fixture = try makeFixture()
+        try write("other/versions/3.99/bin/python3", "", in: fixture)
+        try write("other/include/python3.99/patchlevel.h",
+                  "#define PY_MAJOR_VERSION 3\n#define PY_MINOR_VERSION 99\n#define PY_MICRO_VERSION 0", in: fixture)
+        try write("h/.pyenv/marker", "", in: fixture)
+        try write("s/usr/local/bin/marker", "", in: fixture)
+        try write("s/opt/homebrew/bin/python3", "", in: fixture)
+        for (link, target) in [("h/.pyenv/versions", "other/versions"),
+                               ("s/usr/local/bin/python3", "other/versions/3.99/bin/python3"),
+                               ("s/opt/homebrew/include", "other/include")] {
+            try FileManager.default.createSymbolicLink(at: fixture.appendingPathComponent(link),
+                                                       withDestinationURL: fixture.appendingPathComponent(target))
+        }
+        let before = try contentSnapshot(fixture)
+        let report = try XCTUnwrap(scan(fixture)[.python])
+        XCTAssertEqual(report.items.count, 1)
+        XCTAssertNil(report.items.first?.version)
+        XCTAssertEqual(report.issues, [.incomplete])
+        XCTAssertEqual(try contentSnapshot(fixture), before)
+    }
+
+    func testVenvRejectsManagedAliasAndHardlinkedConfig() throws {
+        let fixture = try makeFixture()
+        try write("other/tools/pyvenv.cfg", "home = mock\nversion = 3.99", in: fixture)
+        try write("h/marker", "", in: fixture)
+        try write("project/.venv/marker", "", in: fixture)
+        try write("active/pyvenv.cfg", "home = mock\nversion = 3.11", in: fixture)
+        try FileManager.default.createSymbolicLink(at: fixture.appendingPathComponent("h/.virtualenvs"),
+                                                   withDestinationURL: fixture.appendingPathComponent("other"))
+        try FileManager.default.linkItem(at: fixture.appendingPathComponent("other/tools/pyvenv.cfg"),
+                                         to: fixture.appendingPathComponent("project/.venv/pyvenv.cfg"))
+        let environment = ["VIRTUAL_ENV": fixture.appendingPathComponent("active").path]
+        let reports = try scan(fixture, environment: environment, venvRoots: [fixture.appendingPathComponent("project")])
+        XCTAssertEqual(reports[.python]?.items.map(\.version), ["3.11"])
+        XCTAssertEqual(reports[.python]?.issues, [.incomplete])
+    }
+
     func testVenvRejectsLinkedParentsAndTraversal() throws {
         let root = try makeFixture()
         let project = root.appendingPathComponent("project", isDirectory: true)
@@ -89,6 +264,84 @@ final class PackageInventoryTests: XCTestCase {
         let rejected = try scan(root, venvRoots: [traversal])
         XCTAssertEqual(rejected[.python]?.items.count, 0)
         XCTAssertEqual(rejected[.python]?.issues, [.incomplete])
+    }
+
+    func testBuildToolsRejectLinkedWrapperAndHash() throws {
+        let fixture = try makeFixture()
+        try write("outside/dists/apache-maven-9-bin/hash/apache-maven-9/bin/mvn", "", in: fixture)
+        try write("outside/hash/gradle-9/bin/gradle", "", in: fixture)
+        try write("h/.m2/marker", "", in: fixture)
+        let dists = "custom/wrapper/dists/gradle-8-bin/"
+        try write(dists + "ok/gradle-8/bin/gradle", "", in: fixture)
+        try write(dists + "ok/gradle-8/lib/gradle-core-8.7.jar", "", in: fixture)
+        for (link, target) in [("h/.m2/wrapper", "outside"), (dists + "alias", "outside/hash")] {
+            try FileManager.default.createSymbolicLink(at: fixture.appendingPathComponent(link),
+                                                       withDestinationURL: fixture.appendingPathComponent(target))
+        }
+        let before = try contentSnapshot(fixture)
+        let reports = try scan(fixture, environment: ["GRADLE_USER_HOME": fixture.appendingPathComponent("custom").path])
+        XCTAssertEqual(reports[.maven]?.items.count, 0)
+        XCTAssertEqual(reports[.maven]?.issues, [.incomplete])
+        XCTAssertEqual(reports[.gradle]?.items.map(\.version), ["8.7"])
+        XCTAssertEqual(reports[.gradle]?.issues, [.incomplete])
+        XCTAssertEqual(try contentSnapshot(fixture), before)
+    }
+
+    func testBuildToolsRejectLinkedHomeLibraryAndJar() throws {
+        let fixture = try makeFixture()
+        try write("outside/bin/mvn", "", in: fixture)
+        try write("outside/lib/maven-core-99.jar", "", in: fixture)
+        try write("outside/lib/gradle-core-99.jar", "", in: fixture)
+        try write("maven/bin/mvn", "", in: fixture)
+        try write("gradle/bin/gradle", "", in: fixture)
+        try write("gradle/lib/marker", "", in: fixture)
+        for (link, target) in [("alias", "outside"), ("maven/lib", "outside/lib"),
+                               ("gradle/lib/gradle-core-99.jar", "outside/lib/gradle-core-99.jar")] {
+            try FileManager.default.createSymbolicLink(at: fixture.appendingPathComponent(link),
+                                                       withDestinationURL: fixture.appendingPathComponent(target))
+        }
+        let reports = try scan(fixture, environment: ["MAVEN_HOME": fixture.appendingPathComponent("alias").path,
+                                                      "M2_HOME": fixture.appendingPathComponent("maven").path,
+                                                      "GRADLE_HOME": fixture.appendingPathComponent("gradle").path])
+        for source in [InventorySource.maven, .gradle] {
+            XCTAssertEqual(reports[source]?.items.count, 1)
+            XCTAssertNil(reports[source]?.items.first?.version)
+            XCTAssertEqual(reports[source]?.issues, [.incomplete])
+        }
+    }
+
+    func testBuildToolsUseBrewKegAndRejectLinkedLauncher() throws {
+        let fixture = try makeFixture()
+        let prefix = "s/usr/local/"
+        let keg = prefix + "Cellar/maven/3.9/"
+        try write(keg + "INSTALL_RECEIPT.json", "{}", in: fixture)
+        try write(keg + "libexec/bin/mvn", "", in: fixture)
+        try write(keg + "libexec/lib/maven-core-3.9.9.jar", "", in: fixture)
+        try write(prefix + "bin/marker", "", in: fixture)
+        try write("outside/bin/gradle", "", in: fixture)
+        for (link, target) in [("mvn", keg + "libexec/bin/mvn"), ("gradle", "outside/bin/gradle")] {
+            try FileManager.default.createSymbolicLink(at: fixture.appendingPathComponent(prefix + "bin/" + link),
+                                                       withDestinationURL: fixture.appendingPathComponent(target))
+        }
+        let reports = try scan(fixture)
+        XCTAssertEqual(reports[.maven]?.items.map(\.version), ["3.9.9"])
+        XCTAssertEqual(reports[.maven]?.items.first?.origin, fixture.appendingPathComponent(keg + "libexec/bin/mvn").path)
+        XCTAssertEqual(reports[.gradle]?.items.count, 0)
+        XCTAssertEqual(reports[.gradle]?.issues, [.incomplete])
+    }
+
+    func testBuildToolsAmbiguousCoreJarsKeepVersionUnknown() throws {
+        let fixture = try makeFixture()
+        let root = "custom/wrapper/dists/apache-maven-3-bin/hash/apache-maven-3/"
+        try write(root + "bin/mvn", "", in: fixture)
+        try write(root + "lib/maven-core-3.8.jar", "", in: fixture)
+        try write(root + "lib/maven-core-3.9.jar", "", in: fixture)
+        let environment = ["MAVEN_USER_HOME": fixture.appendingPathComponent("custom").path,
+                           "MAVEN_HOME": fixture.appendingPathComponent(root).path]
+        let report = try XCTUnwrap(scan(fixture, environment: environment)[.maven])
+        XCTAssertEqual(report.items.count, 1)
+        XCTAssertNil(report.items.first?.version)
+        XCTAssertEqual(report.issues, [.incomplete])
     }
 
     func testHomebrewRejectsLinkedCellarAndCaskMetadata() throws {
@@ -148,6 +401,71 @@ final class PackageInventoryTests: XCTestCase {
         XCTAssertEqual(inventory.issues, [.incomplete])
     }
 
+    func testDockerRejectsLinkedBundleCLIAndSocketParent() throws {
+        let fixture = try makeFixture()
+        let data = try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "com.docker.docker"],
+                                                      format: .xml, options: 0)
+        try write("outside/Contents/Info.plist", String(decoding: data, as: UTF8.self), in: fixture)
+        try write("outside/docker", "", in: fixture)
+        try write("outside/docker.sock", "", in: fixture)
+        try write("s/Applications/marker", "", in: fixture)
+        try write("s/usr/local/bin/marker", "", in: fixture)
+        try write("h/.docker/marker", "", in: fixture)
+        for (link, target) in [("s/Applications/Docker.app", "outside"),
+                               ("s/usr/local/bin/docker", "outside/docker"), ("h/.docker/run", "outside")] {
+            try FileManager.default.createSymbolicLink(at: fixture.appendingPathComponent(link),
+                                                       withDestinationURL: fixture.appendingPathComponent(target))
+        }
+        let before = try contentSnapshot(fixture)
+        var calls = 0
+        let reports = try scan(fixture, desktopRunning: true) { _, _ in
+            calls += 1
+            return Data("{}".utf8)
+        }
+        XCTAssertEqual(calls, 0)
+        XCTAssertEqual(reports[.docker]?.items.count, 0)
+        XCTAssertEqual(reports[.docker]?.issues, [.incomplete, .dockerUnavailable])
+        XCTAssertEqual(try contentSnapshot(fixture), before)
+    }
+
+    func testDockerRejectsReplacedSocketDuringVersionQuery() throws {
+        let fixture = try makeFixture()
+        let path = "h/.docker/run/docker.sock"
+        try write(path, "first", in: fixture)
+        var endpoints: [String] = []
+        let reports = try scan(fixture, desktopRunning: true) { endpoint, socket in
+            endpoints.append(endpoint.rawValue)
+            if endpoint == .version {
+                try FileManager.default.moveItem(at: socket, to: fixture.appendingPathComponent("original"))
+                try self.write(path, "replacement", in: fixture)
+                return Data(#"{"Version":"untrusted"}"#.utf8)
+            }
+            return Data(#"{"Volumes":[]}"#.utf8)
+        }
+        XCTAssertEqual(endpoints, ["/version"])
+        XCTAssertEqual(reports[.docker]?.items.count, 0)
+        XCTAssertEqual(reports[.docker]?.issues, [.incomplete, .dockerUnavailable])
+    }
+
+    func testDockerBundledCLIAndReplacedSocketDuringVolumeQuery() throws {
+        let fixture = try makeFixture()
+        let contents = "h/Applications/Docker.app/Contents/"
+        let data = try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "com.docker.docker"],
+                                                      format: .xml, options: 0)
+        try write(contents + "Info.plist", String(decoding: data, as: UTF8.self), in: fixture)
+        try write(contents + "Resources/bin/docker", "", in: fixture)
+        try write("h/.docker/run/docker.sock", "first", in: fixture)
+        let reports = try scan(fixture, desktopRunning: true) { endpoint, socket in
+            if endpoint == .version { return Data(#"{"Version":"27.3.1"}"#.utf8) }
+            let moved = fixture.appendingPathComponent("original")
+            try FileManager.default.moveItem(at: socket, to: moved)
+            try FileManager.default.createSymbolicLink(at: socket, withDestinationURL: moved)
+            return Data(#"{"Volumes":[{"Name":"untrusted"}]}"#.utf8)
+        }
+        XCTAssertEqual(reports[.docker]?.items.map(\.name), ["Docker CLI", "Docker Desktop", "Docker Engine"])
+        XCTAssertEqual(reports[.docker]?.issues, [.incomplete, .dockerUnavailable])
+    }
+
     func testDockerUsesLocalSocketOnlyWhenDesktopIsRunning() throws {
         let fixture = try makeFixture()
         let info = ["CFBundleIdentifier": "com.docker.docker", "CFBundleShortVersionString": "4.35.0"]
@@ -155,7 +473,7 @@ final class PackageInventoryTests: XCTestCase {
         try write("s/Applications/Docker.app/Contents/Info.plist", String(decoding: plist, as: UTF8.self), in: fixture)
         let socketURL = fixture.appendingPathComponent("h/.docker/run/docker.sock")
         try write("h/.docker/run/docker.sock", "regular file", in: fixture)
-        XCTAssertFalse(LocalDockerQuery.available(socket: socketURL, files: InventoryFiles()))
+        XCTAssertNil(LocalDockerQuery.identity(socket: socketURL, files: InventoryFiles(scope: fixture)))
         var endpoints: [String] = []
         let query: (DockerEndpoint, URL) throws -> Data = { endpoint, socket in
             XCTAssertEqual(socket.path, socketURL.path)
@@ -181,6 +499,7 @@ final class PackageInventoryTests: XCTestCase {
 
     func testDockerFailureRetainsVersionAndEmptyVolumesParse() throws {
         let fixture = try makeFixture()
+        try write("h/.docker/run/docker.sock", "fixture", in: fixture)
         let reports = try scan(fixture, desktopRunning: true) { endpoint, _ in
             switch endpoint {
             case .version: return Data(#"{"Version":"27.3.1"}"#.utf8)
@@ -214,14 +533,14 @@ final class PackageInventoryTests: XCTestCase {
         }
     }
 
-    private func scan(_ fixture: URL, venvRoots: [URL] = [], desktopRunning: Bool = false,
+    private func scan(_ fixture: URL, environment: [String: String] = [:], venvRoots: [URL] = [], desktopRunning: Bool = false,
                       dockerQuery: @escaping (DockerEndpoint, URL) throws -> Data = { _, _ in
                           XCTFail("Unexpected Docker query")
                           throw CocoaError(.fileReadUnknown)
                       }) throws -> [InventorySource: InventoryReport] {
         let reports = try InventoryScan(systemRoot: fixture.appendingPathComponent("s"),
-                                        home: fixture.appendingPathComponent("h"), environment: [:],
-                                        dockerQuery: dockerQuery, dockerSocketAvailable: { _, _ in true })
+                                        home: fixture.appendingPathComponent("h"), environment: environment,
+                                        dockerQuery: dockerQuery, isDockerSocket: { $0.kind == S_IFREG })
             .run(venvRoots: venvRoots, dockerDesktopRunning: desktopRunning)
         return Dictionary(uniqueKeysWithValues: reports.map { ($0.source, $0) })
     }

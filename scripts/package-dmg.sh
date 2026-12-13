@@ -30,6 +30,21 @@ ln -s /Applications "$staging/Applications"
 hdiutil create -fs HFS+ -format UDZO -volname DevCleaner -srcfolder "$staging" "dist/$image"
 hdiutil verify "dist/$image"
 
+mount_point="$(mktemp -d "$(pwd -P)/dist/verify.XXXXXX")"
+hdiutil attach -readonly -nobrowse -mountpoint "$mount_point" "dist/$image"
+trap 'hdiutil detach "$mount_point" && rmdir "$mount_point"' EXIT
+
+mounted_app="$mount_point/DevCleaner.app"
+[[ -d "$mounted_app" && ! -L "$mounted_app" ]]
+[[ -L "$mount_point/Applications" && "$(readlink "$mount_point/Applications")" == /Applications ]]
+codesign --verify --strict --verbose=2 "$mounted_app"
+cmp "$app/Contents/Info.plist" "$mounted_app/Contents/Info.plist"
+cmp "$app/Contents/MacOS/DevCleaner" "$mounted_app/Contents/MacOS/DevCleaner"
+
+hdiutil detach "$mount_point"
+trap - EXIT
+rmdir "$mount_point"
+
 cd dist
 shasum -a 256 "$image" > "$checksum"
 shasum -a 256 -c "$checksum"
