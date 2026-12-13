@@ -53,6 +53,8 @@
 - **Thời điểm và trạng thái** — 2026-12-13 13:10 UTC+07. Người dùng báo đã quét được thư mục benchmark trên bản Release 0491698. Thời gian và số dự án từ lượt đó chưa ghi nhận.
 - **Tệp đã sửa** — Sources/DevCleaner/DevCleanerApp.swift, CHECKPOINT.md.
 - **Quyết định** — Hiển thị số dự án và thời gian từ lúc bấm Quét. Phân biệt hoàn tất, một phần và không đọc được mọi root. Kết quả từ lượt cũ không ghi đè sau khi hủy hoặc quét lại.
-- **Kiểm thử** — PASS git diff --check và typecheck app cho macOS 13.0 Intel và ARM trên nguồn ghép tạm. Kiểm tra giao diện mới, build và CI NOT RUN. Clean khóa.
-- **Còn lại, lệnh và prompt resume** — Build lại DMG trên ci/ventura-preview, xác minh checksum, rồi quét lại fixture để ghi thời gian trên Release. Lệnh CI là bash scripts/build.sh và bash scripts/package-dmg.sh.
-- **Quota** — Người dùng báo 31% đầu lượt. Từng khung và quota hiện tại UNKNOWN.
+- **Kiểm thử** — PASS git diff --check và typecheck app cho macOS 13.0 Intel và ARM trên nguồn ghép tạm. CI run 49075486252 trên 0745e72 đạt XCTest, Release Intel, minos 13.0, ký và kiểm tra bundle trong DMG. SHA-256 bản tải về đạt. Giao diện Dự án đã xác nhận lượt quét đầy đủ trên Ventura. Clean khóa.
+- **Còn lại, lệnh và prompt resume** — Người dùng xác nhận Hủy quét và Review chạy thử đạt trên DMG 0745e72. Đã yêu cầu commit và build lại bản chốt v0.1.0 dùng cá nhân. Giao diện sẽ phát triển ở phiên bản sau.
+- **Mốc build** — 2026-12-13 13:14 UTC+07. Đã push 0745e72 lên ci/ventura-preview và tải DMG.
+- **Smoke test** — 2026-12-13 13:23 UTC+07. Người dùng đã mở bản mới. SHA-256, executable đang chạy và chữ ký khớp DMG 0745e72. Kiểm tra 23.088 tệp benchmark PASS. Lúc 13:25, người dùng xác nhận UI hiện Quét hoàn tất, 48 dự án, 2,12 giây.
+- **Chốt bản** — Bump CFBundleVersion lên 2, giữ mã Swift đã kiểm thử. Commit README, scripts/build.sh và checkpoint trên nhánh ci/ventura-preview. Clean khóa. Quota gần nhất người dùng báo 23%, quota hiện tại UNKNOWN.

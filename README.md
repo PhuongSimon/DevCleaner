@@ -6,6 +6,10 @@ DevCleaner là dự án tiện ích dọn dẹp dữ liệu phát triển trên 
 
 Mở **DevCleaner → Settings** hoặc nhấn **⌘,** để đổi chế độ sáng, tối hoặc theo hệ thống, xem phạm vi quét và kiểm tra phiên bản đang dùng.
 
+## v0.1.0 · Bản dùng cá nhân cho Mac Intel
+
+Trên macOS Ventura 13.1, bản kiểm thử đã mở được, quét 48 dự án mẫu trong 2,12 giây, hủy quét và hoàn tất Review chạy thử. Bản chốt giữ nguyên mã ứng dụng đã kiểm thử và tăng số bản dựng lên 2. Phạm vi bản này là xem dung lượng, kiểm kê và chạy thử. Các cải tiến giao diện sẽ được xem xét ở phiên bản sau.
+
 ## Build DMG trên GitHub Actions
 
 1. Khi workflow có trên nhánh mặc định, vào **Actions → Build DevCleaner DMG → Run workflow**, chọn nhánh cần build và chạy.
