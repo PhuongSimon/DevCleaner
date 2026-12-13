@@ -121,9 +121,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 private struct OldProjectsView: View {
+    private struct ScanRequest: Equatable {
+        let id = UUID()
+        let startedAt = ContinuousClock.now
+    }
+
     @State private var roots: [URL] = []
-    @State private var scanID: UUID?
+    @State private var request: ScanRequest?
     @State private var result: OldProjectsScan?
+    @State private var elapsedSeconds: Double?
     @State private var status: String?
     @State private var review: ReviewPreview?
     @State private var outcomes: [ReviewResult] = []
@@ -138,16 +144,16 @@ private struct OldProjectsView: View {
             } else {
                 HStack {
                     Button("Chọn thư mục…", action: selectRoots)
-                        .disabled(scanID != nil)
+                        .disabled(request != nil)
                     Button("Quét", action: startScan)
                         .buttonStyle(.borderedProminent)
-                        .disabled(roots.isEmpty || scanID != nil)
+                        .disabled(roots.isEmpty || request != nil)
                     if let result, !result.review.items.isEmpty {
                         Button("Xem trước và dọn thử…") { review = result.review }
                     }
-                    if scanID != nil {
+                    if request != nil {
                         Button("Hủy quét") {
-                            scanID = nil
+                            request = nil
                             status = "Đã hủy quét."
                         }
                         ProgressView().controlSize(.small)
@@ -165,10 +171,7 @@ private struct OldProjectsView: View {
                 Text(status).foregroundStyle(.secondary)
             }
             if let result {
-                if result.isPartial {
-                    Text("Quét một phần. Một số mục nằm ngoài giới hạn quét hoặc không thể đọc.")
-                        .foregroundStyle(.secondary)
-                }
+                scanSummary(result)
                 if !result.unavailableRoots.isEmpty {
                     DisclosureGroup("Thư mục không thể quét (\(result.unavailableRoots.count))") {
                         ForEach(result.unavailableRoots, id: \.self) { root in
@@ -178,7 +181,8 @@ private struct OldProjectsView: View {
                     }
                 }
                 if result.projects.isEmpty {
-                    Text("Không tìm thấy dự án.").foregroundStyle(.secondary)
+                    Text(result.isPartial ? "Các vị trí đã đọc chưa có kết quả." : "Không tìm thấy dự án.")
+                        .foregroundStyle(.secondary)
                 } else {
                     Text("Các mục sinh ra được gợi ý để xem xét. Dung lượng ước tính từ kích thước tệp.")
                         .foregroundStyle(.secondary)
@@ -208,11 +212,33 @@ private struct OldProjectsView: View {
         .sheet(item: $review) { preview in
             ReviewView(preview: preview, outcomes: $outcomes)
         }
-        .task(id: scanID) { [scanID, roots] in
-            if let scanID {
-                await scan(id: scanID, roots: roots)
+        .task(id: request) { [request, roots] in
+            if let request {
+                await scan(request, roots: roots)
             }
         }
+    }
+
+    private func scanSummary(_ scan: OldProjectsScan) -> some View {
+        let allUnavailable = scan.unavailableRoots.count == roots.count
+        let title = allUnavailable ? "Không thể quét các thư mục đã chọn" :
+            (scan.isPartial ? "Quét một phần" : "Quét hoàn tất")
+        return VStack(alignment: .leading, spacing: 4) {
+            Label(title, systemImage: scan.isPartial ? "exclamationmark.triangle" : "checkmark.circle")
+                .font(.headline)
+                .foregroundStyle(scan.isPartial ? Color.orange : Color.green)
+            if let elapsedSeconds {
+                let seconds = elapsedSeconds.formatted(.number.precision(.fractionLength(2)))
+                Text("\(scan.projects.count) dự án · \(seconds) giây").monospacedDigit()
+            }
+            if scan.isPartial && !allUnavailable {
+                Text("Một số mục nằm ngoài giới hạn quét hoặc không thể đọc.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func artifactRow(_ artifact: ProjectArtifact) -> some View {
@@ -238,19 +264,21 @@ private struct OldProjectsView: View {
         guard panel.runModal() == .OK else { return }
         roots = panel.urls
         result = nil
+        elapsedSeconds = nil
         outcomes = []
         status = nil
     }
 
     private func startScan() {
         result = nil
+        elapsedSeconds = nil
         outcomes = []
         status = nil
-        scanID = UUID()
+        request = ScanRequest()
     }
 
     @MainActor
-    private func scan(id: UUID, roots: [URL]) async {
+    private func scan(_ active: ScanRequest, roots: [URL]) async {
         let worker = Task.detached(priority: .utility) {
             try OldProjectsScanner.scan(roots: roots)
         }
@@ -260,13 +288,15 @@ private struct OldProjectsView: View {
             } onCancel: {
                 worker.cancel()
             }
-            guard scanID == id, !Task.isCancelled else { return }
+            guard request == active, !Task.isCancelled else { return }
+            let duration = active.startedAt.duration(to: .now).components
+            elapsedSeconds = Double(duration.seconds) + Double(duration.attoseconds) / 1e18
             result = scanned
-            scanID = nil
+            request = nil
         } catch {
-            guard scanID == id, !Task.isCancelled else { return }
+            guard request == active, !Task.isCancelled else { return }
             status = "Không thể hoàn tất quét."
-            scanID = nil
+            request = nil
         }
     }
 }
